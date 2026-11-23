@@ -187,7 +187,7 @@ complete.
 - A fact-put whose size differs from the size the server already has for that fact number, or that would take the
   session over its quota, is answered with state rejected and dropped. A complete fact can't be replaced.
 - Quota: 1 MiB of facts per session and 16 MiB per group by default, both configurable. The Link graphics fact (below)
-  is ~38 KiB.
+  is ~37 KiB.
 
 **Facts are immutable for the session.** If the data behind a fact changes (the player loads another ROM into the
 emulator), the client starts a new session: a new session ID and a new join-group. Other players then see a leave
@@ -343,21 +343,23 @@ game loads (`DecompressSwordGraphics`, `DecompressShieldGraphics`, `LoadItemGFXI
 `LoadItemGFX_Auxiliary`). So each player publishes them once as a fact, and its sprites refer to tiles in the fact by
 pose:
 
-- **Fact 0x00, ALTTP Link graphics** (4bpp tiles; $9680 = 38,528 bytes, 38 chunks):
+- **Fact 0x00, ALTTP Link graphics** (4bpp tiles; $9180 = 37,248 bytes, 37 chunks):
 
   | Fact offset | Size | Contents |
   |---|---|---|
   | $0000 | $7000 | bank $10 LinkGraphics, as in ROM (custom Link sprites included) |
   | $7000 | $C00 | swords, levels 1-4, $300 each, laid out as WRAM $7E9000 for that level |
   | $7C00 | $480 | shields, levels 1-3, $180 each, laid out as WRAM $7E9300 for that level |
-  | $8080 | $1200 | item buffer, as WRAM $7E9480-$7EA67F |
-  | $9280 | $400 | flute bird, as WRAM $7EB540-$7EB93F |
+  | $8080 | $D00 | item buffer, as WRAM $7E9480-$7EA17F |
+  | $8D80 | $400 | flute bird, as WRAM $7EB540-$7EB93F |
 
   o2 builds every part from the ROM it has in memory (it already rebuilds the sword and shield this way; the item
   buffer needs `LoadItemAnimationGfxOne` ported from zelda3). alttpo builds the same from the ROM over the bus,
   porting o2's sprite sheet decompressor and 3bpp → 4bpp expansion. Building from ROM rather than copying WRAM means
   every sword and shield level is in the fact from the start, and the fact is ready at join, before a save is loaded.
-  The exact WRAM ranges are checked against the disassembly during implementation.
+  The item buffer is what `LoadItemGFXIntoWRAM4BPPBuffer` builds: ten item animations, from sprite sheet 0 (stored
+  uncompressed in ROM) and sheets $5F and $60, `Expand3To4High`; the bird is 32 tiles of sheet $58, `Do3To4Low16Bit`.
+  o2's `TestLinkFact_MatchesGame` runs the game's routines against the US and JP ROMs and compares every part.
 
 - **0x05 SpriteChrs** binds the sender's VRAM chrs to fact tiles: `u8 count`, then per binding `u8 chr, u8 n, u8
   factNum, u16 factTile` (chrs `[chr, chr+n)` show tiles `[factTile, factTile+n)` of that fact, 32 bytes per tile;
@@ -435,5 +437,5 @@ every player has in its own ROM anyway (enemy and common sprite sheets, room lay
 - **"Broadcast to my joined sector" without a target.** It would save 4 bytes per sector packet, but a lost or
   reordered join-sector would deliver room state to the wrong room.
 - **Clients hashing facts and offering the hash before uploading,** so the server could skip uploads it already has.
-  It would save one ~38 KiB upload per player per group, but alttpo's script host has no hash function, and the
+  It would save one ~37 KiB upload per player per group, but alttpo's script host has no hash function, and the
   server must hash the bytes anyway to trust the hash. Server-side hashes give receivers the same saving.
