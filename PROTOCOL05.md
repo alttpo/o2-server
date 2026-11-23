@@ -336,14 +336,14 @@ graphics into fixed VRAM chrs from a dozen source addresses `NMI_PrepareSprites`
 | $05-$06, $15-$16 | WRAM $7E9000+, `$0AC0`/`$0AC2` | sword (current level's tiles) |
 | $07-$08, $17-$18 | WRAM $7E9300+, `$0AC4`/`$0AC6` | shield (current level's tiles) |
 | $09-$0A, $19-$1A | WRAM $7E9480+ | item in use (rod, hammer, bow, hookshot, net, cane, book, shovel...) |
-| $0E-$0F, $1E-$1F | WRAM $7EB540+ | the flute's bird, while `flag_travel_bird` is set |
+| $0E-$0F, $1E-$1F | WRAM $7EB540+ | the flute's bird, while `flag_travel_bird` is set (not synced) |
 
 All of the sources are ROM data: bank $10 directly, and the WRAM buffers are built from ROM sprite sheets when the
 game loads (`DecompressSwordGraphics`, `DecompressShieldGraphics`, `LoadItemGFXIntoWRAM4BPPBuffer`,
-`LoadItemGFX_Auxiliary`). So each player publishes them once as a fact, and its sprites refer to tiles in the fact by
+`LoadItemGFX_Auxiliary`; the last one builds the bird). So each player publishes them once as a fact, and its sprites refer to tiles in the fact by
 pose:
 
-- **Fact 0x00, ALTTP Link graphics** (4bpp tiles; $9180 = 37,248 bytes, 37 chunks):
+- **Fact 0x00, ALTTP Link graphics** (4bpp tiles; $8D80 = 36,224 bytes, 36 chunks):
 
   | Fact offset | Size | Contents |
   |---|---|---|
@@ -351,22 +351,25 @@ pose:
   | $7000 | $C00 | swords, levels 1-4, $300 each, laid out as WRAM $7E9000 for that level |
   | $7C00 | $480 | shields, levels 1-3, $180 each, laid out as WRAM $7E9300 for that level |
   | $8080 | $D00 | item buffer, as WRAM $7E9480-$7EA17F |
-  | $8D80 | $400 | flute bird, as WRAM $7EB540-$7EB93F |
+
+  The flute's bird isn't in the fact and isn't synced in either direction: senders bind none of its chrs, and leave
+  out the sprites that show them like any other of Link's chrs without a tile.
 
   o2 builds every part from the ROM it has in memory (it already rebuilds the sword and shield this way; the item
   buffer needs `LoadItemAnimationGfxOne` ported from zelda3). alttpo builds the same from the ROM over the bus,
   porting o2's sprite sheet decompressor and 3bpp → 4bpp expansion. Building from ROM rather than copying WRAM means
   every sword and shield level is in the fact from the start, and the fact is ready at join, before a save is loaded.
   The item buffer is what `LoadItemGFXIntoWRAM4BPPBuffer` builds: ten item animations, from sprite sheet 0 (stored
-  uncompressed in ROM) and sheets $5F and $60, `Expand3To4High`; the bird is 32 tiles of sheet $58, `Do3To4Low16Bit`.
+  uncompressed in ROM) and sheets $5F and $60, `Expand3To4High`.
   o2's `TestLinkFact_MatchesGame` runs the game's routines against the US and JP ROMs and compares every part.
 
 - **0x05 SpriteChrs** binds the sender's VRAM chrs to fact tiles: `u8 count`, then per binding `u8 chr, u8 n, u8
   factNum, u16 factTile` (chrs `[chr, chr+n)` show tiles `[factTile, factTile+n)` of that fact, 32 bytes per tile;
-  `factTile` 0xFFFF = blank). For Link it is one binding per row in the table above, at most 14 × 5 bytes. The sender
-  computes `factTile` from the DMA source address: `(src - $8000) / 32` for bank $10, or the fact offset of the
-  current sword or shield level, the item buffer or the bird, divided by 32. Sent whenever a binding changes, and
-  every 8 frames (the sprites' refresh), always whole, so a lost one costs at most 8 frames.
+  `factTile` 0xFFFF = blank). For Link it is one binding per row of the head, body, aux, sword, shield and item in
+  the table above, at most 12 × 5 bytes. The sender computes `factTile` from the DMA source address: `(src - $8000) /
+  32` for bank $10, or the fact offset of the current sword or shield level or the item buffer, divided by 32. Sent
+  whenever a binding changes, and every 8 frames (the sprites' refresh), always whole, so a lost one costs at most 8
+  frames.
 - **0x04 Sprites:** `u8 count`, then per sprite `u8 x, u8 y, u8 chr, u8 attr, u8 ext` (bit 0 = x bit 8, bit 1 =
   large), in draw order. That is 5 bytes per sprite instead of 6 + 2 or 8 bytes of tile indexes, and no inline tile
   data ever. Receivers draw a chr through the sender's SpriteChrs bindings; chrs with no binding (the shadow,
