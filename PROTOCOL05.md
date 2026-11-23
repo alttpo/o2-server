@@ -383,6 +383,15 @@ SM uses the same three messages for Samus, with facts 0x10 (banks $9C-$9D, 61,95
 60,928 bytes), in the place of alttpo's SM unique tiles $1000-$1EFF. alttpo implements them; o2 has no SM support and
 skips them.
 
+- Each SM fact is the used part of its two banks from $8000, one after the other: $9C has $3D4 tiles, $9D $3BC, $9E
+  $3B6 and $9F $3BA (the rest of each bank is $FF padding). A tile of the second bank is numbered after the first
+  bank's tiles.
+- Samus' body is chrs $00-$1F. Her pose's tile definitions (`$92:D94E` animation table, `$92:D91E` top half and
+  `$92:D938` bottom half definition pointers, 7 bytes each: `u24 ROM address, u16 part 1 size, u16 part 2 size`)
+  give one run of ROM tiles per part: the top half's part 1 to chrs $00-$07, part 2 to $10-$17; the bottom half's to
+  $08-$0F and $18-$1F. That is at most 4 bindings. Samus' other chrs (up to $6F, except $20) are unbound and drawn
+  from the receiver's VRAM.
+
 ### Echo rate (G3)
 
 Echo every 500 ms for the first 30 samples after a join, then every 2 s. A p5 echo is 40 bytes on the wire up and
