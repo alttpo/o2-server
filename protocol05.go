@@ -26,6 +26,13 @@ const (
 	P5FactGet         = P5Kind(0x08)
 	P5BroadcastAll    = P5Kind(0x09)
 	P5BroadcastSector = P5Kind(0x0A)
+	// P5SetSectors replaces the client's whole sector set: seq u8, n u8, n × sector u32:
+	P5SetSectors = P5Kind(0x0B)
+	// P5BroadcastSectors sends data once to every client in any of the listed sectors: n u8, n × sector u32, data:
+	P5BroadcastSectors = P5Kind(0x0C)
+
+	// p5MaxClientKind is the highest client → server kind; higher kinds below 0x80 are unknown:
+	p5MaxClientKind = P5BroadcastSectors
 )
 
 // server → client:
@@ -46,8 +53,8 @@ const (
 var p5KindNames = map[P5Kind]string{
 	P5JoinGroup: "joinGroup", P5LeaveGroup: "leaveGroup", P5JoinSector: "joinSector", P5LeaveSector: "leaveSector",
 	P5Echo: "echo", P5WhoIs: "whoIs", P5FactPut: "factPut", P5FactGet: "factGet", P5BroadcastAll: "broadcastAll",
-	P5BroadcastSector: "broadcastSector",
-	P5JoinAck:         "joinAck", P5JoinNak: "joinNak", P5SectorAck: "sectorAck", P5EchoReply: "echoReply",
+	P5BroadcastSector: "broadcastSector", P5SetSectors: "setSectors", P5BroadcastSectors: "broadcastSectors",
+	P5JoinAck: "joinAck", P5JoinNak: "joinNak", P5SectorAck: "sectorAck", P5EchoReply: "echoReply",
 	P5PlayerInfo: "playerInfo", P5PlayerLeft: "playerLeft", P5FactStatus: "factStatus", P5FactList: "factList",
 	P5FactData: "factData", P5RelayAll: "relayAll", P5RelaySector: "relaySector",
 }
@@ -63,6 +70,31 @@ func (k P5Kind) String() string {
 const (
 	P5NakNotJoined = 0
 	P5NakGroupFull = 1
+	// P5NakNoGroup: a spectator joined a group that has no players (2-4 are p5auth.go's):
+	P5NakNoGroup = 5
+)
+
+// join-group flags (the u8 after auth):
+const (
+	// P5JoinSpectator joins hidden and receive-only:
+	P5JoinSpectator = 1 << 0
+)
+
+// join-ack flags (the u8 after the server time):
+const (
+	// P5AckSpectator: the join was accepted as a spectator, and the index is p5SpectatorIndex:
+	P5AckSpectator = 1 << 0
+	// P5AckMultiSector: the server supports set-sectors and broadcast-sectors:
+	P5AckMultiSector = 1 << 1
+)
+
+const (
+	// p5SpectatorIndex is the index in a spectator's join-ack:
+	p5SpectatorIndex = 0xFFFF
+	// p5MaxSectors is the most sectors a client can be in, and the most a broadcast-sectors can list:
+	p5MaxSectors = 8
+	// p5MaxSpectators is the most spectators a group can have, on top of its player slots:
+	p5MaxSpectators = 16
 )
 
 // player-left reasons:
@@ -175,6 +207,8 @@ type P5Join struct {
 	Info      []byte
 	// Auth is the optional auth field, see p5auth.go; empty for a group without a password:
 	Auth []byte
+	// Flags is the optional u8 after Auth (P5JoinSpectator):
+	Flags uint8
 }
 
 func p5DecodeJoin(body []byte) (j P5Join, err error) {
@@ -195,6 +229,9 @@ func p5DecodeJoin(body []byte) (j P5Join, err error) {
 			return j, r.err
 		}
 	}
+	if len(r.b) > 0 {
+		j.Flags = r.u8()
+	}
 	return
 }
 
@@ -211,9 +248,12 @@ func AppendP5Join(b []byte, j *P5Join) ([]byte, error) {
 	b = append(b, j.Name...)
 	b = append(b, uint8(len(j.Info)))
 	b = append(b, j.Info...)
-	if len(j.Auth) > 0 {
+	if len(j.Auth) > 0 || j.Flags != 0 {
 		b = append(b, uint8(len(j.Auth)))
 		b = append(b, j.Auth...)
+	}
+	if j.Flags != 0 {
+		b = append(b, j.Flags)
 	}
 	return b, nil
 }
