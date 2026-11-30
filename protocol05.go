@@ -30,9 +30,13 @@ const (
 	P5SetSectors = P5Kind(0x0B)
 	// P5BroadcastSectors sends data once to every client in any of the listed sectors: n u8, n × sector u32, data:
 	P5BroadcastSectors = P5Kind(0x0C)
+	// P5SetWatching replaces the players the client watches: seq u8, n u8, n × index u16 (see p5watch.go):
+	P5SetWatching = P5Kind(0x0D)
+	// P5BroadcastWatchers sends data to the clients watching the sender, as relay-all: data:
+	P5BroadcastWatchers = P5Kind(0x0E)
 
 	// p5MaxClientKind is the highest client → server kind; higher kinds below 0x80 are unknown:
-	p5MaxClientKind = P5BroadcastSectors
+	p5MaxClientKind = P5BroadcastWatchers
 )
 
 // server → client:
@@ -48,12 +52,17 @@ const (
 	P5FactData    = P5Kind(0x89)
 	P5RelayAll    = P5Kind(0x8A)
 	P5RelaySector = P5Kind(0x8B)
+	// P5WatchAck acks a set-watching: seq u8:
+	P5WatchAck = P5Kind(0x8C)
+	// P5Watched tells a watchable player how many clients watch it: watchers u16:
+	P5Watched = P5Kind(0x8D)
 )
 
 var p5KindNames = map[P5Kind]string{
 	P5JoinGroup: "joinGroup", P5LeaveGroup: "leaveGroup", P5JoinSector: "joinSector", P5LeaveSector: "leaveSector",
 	P5Echo: "echo", P5WhoIs: "whoIs", P5FactPut: "factPut", P5FactGet: "factGet", P5BroadcastAll: "broadcastAll",
 	P5BroadcastSector: "broadcastSector", P5SetSectors: "setSectors", P5BroadcastSectors: "broadcastSectors",
+	P5SetWatching: "setWatching", P5BroadcastWatchers: "broadcastWatchers", P5WatchAck: "watchAck", P5Watched: "watched",
 	P5JoinAck: "joinAck", P5JoinNak: "joinNak", P5SectorAck: "sectorAck", P5EchoReply: "echoReply",
 	P5PlayerInfo: "playerInfo", P5PlayerLeft: "playerLeft", P5FactStatus: "factStatus", P5FactList: "factList",
 	P5FactData: "factData", P5RelayAll: "relayAll", P5RelaySector: "relaySector",
@@ -78,6 +87,8 @@ const (
 const (
 	// P5JoinSpectator joins hidden and receive-only:
 	P5JoinSpectator = 1 << 0
+	// P5JoinWatchable: the client reads watched, and the watcher count its echo-replies then carry:
+	P5JoinWatchable = 1 << 1
 )
 
 // join-ack flags (the u8 after the server time):
@@ -86,6 +97,12 @@ const (
 	P5AckSpectator = 1 << 0
 	// P5AckMultiSector: the server supports set-sectors and broadcast-sectors:
 	P5AckMultiSector = 1 << 1
+	// P5AckWatch: the server supports set-watching, broadcast-watchers and watched:
+	P5AckWatch = 1 << 2
+
+	// p5AckPlayer and p5AckSpectator are the flags of a player's and a spectator's join-ack:
+	p5AckPlayer    = P5AckMultiSector | P5AckWatch
+	p5AckSpectator = P5AckSpectator | P5AckMultiSector | P5AckWatch
 )
 
 const (
@@ -95,6 +112,8 @@ const (
 	p5MaxSectors = 8
 	// p5MaxSpectators is the most spectators a group can have, on top of its player slots:
 	p5MaxSpectators = 16
+	// p5MaxWatching is the most players a client can watch:
+	p5MaxWatching = p5MaxSectors
 )
 
 // player-left reasons:

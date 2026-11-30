@@ -22,7 +22,8 @@ type p5Spectator struct {
 	SessionID uint64
 	JoinSeq   uint8
 
-	Sectors p5SectorSet
+	Sectors  p5SectorSet
+	Watching p5WatchSet
 
 	LastSeen time.Time
 }
@@ -64,7 +65,7 @@ func (ss *p5SectorSet) apply(seq uint8, sectors []uint32) {
 // p5SpectatorAllowed reports whether the server acts on a packet of kind from a spectator; everything else is dropped.
 func p5SpectatorAllowed(kind P5Kind) bool {
 	switch kind {
-	case P5JoinSector, P5LeaveSector, P5SetSectors, P5Echo, P5WhoIs, P5FactGet:
+	case P5JoinSector, P5LeaveSector, P5SetSectors, P5SetWatching, P5Echo, P5WhoIs, P5FactGet:
 		return true
 	}
 	return false
@@ -104,6 +105,6 @@ func (s *p5Server) joinSpectator(addr *net.UDPAddr, key ClientKey, j *P5Join, g 
 
 	log.Printf("p5: [group %s] (%v) join as spectator (migrated=%v)\n", g.Key, addr, migrated)
 
-	s.sendJoinAck(&sp.Addr, sp.JoinSeq, p5SpectatorIndex, P5AckSpectator|P5AckMultiSector, now)
+	s.sendJoinAck(&sp.Addr, sp.JoinSeq, p5SpectatorIndex, p5AckSpectator, now)
 	s.sendRoster(g, addr, nil)
 }

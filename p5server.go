@@ -56,6 +56,11 @@ type p5Slot struct {
 	Info []byte
 
 	Sectors p5SectorSet
+	// Watchable is whether the client joined with P5JoinWatchable, Watching the players it watches, and WatchersSent
+	// the watcher count it was last told (see p5watch.go):
+	Watchable    bool
+	Watching     p5WatchSet
+	WatchersSent uint16
 
 	LastSeen   time.Time
 	GraceUntil time.Time
@@ -175,10 +180,11 @@ func (s *p5Server) handle(addr *net.UDPAddr, body []byte) {
 	networkMetrics.ReceivedBytes(len(body)+4, kind.String(), g.metrics, nil)
 	var from *net.UDPAddr
 	var sectors *p5SectorSet
+	var watching *p5WatchSet
 	if ref.spectator {
 		sp := g.Spectators[key]
 		sp.LastSeen = s.now()
-		from, sectors = &sp.Addr, &sp.Sectors
+		from, sectors, watching = &sp.Addr, &sp.Sectors, &sp.Watching
 		if !p5SpectatorAllowed(kind) {
 			s.spectatorDrop(g, kind, len(body)+4)
 			if kind == P5FactPut && len(body) > 0 {
@@ -190,7 +196,7 @@ func (s *p5Server) handle(addr *net.UDPAddr, body []byte) {
 	} else {
 		sl := &g.Slots[ref.index]
 		sl.LastSeen = s.now()
-		from, sectors = &sl.Addr, &sl.Sectors
+		from, sectors, watching = &sl.Addr, &sl.Sectors, &sl.Watching
 	}
 
 	r := &p5Reader{b: body}
@@ -220,10 +226,21 @@ func (s *p5Server) handle(addr *net.UDPAddr, body []byte) {
 		if r.err != nil {
 			return
 		}
-		pkt := p5Packet(P5EchoReply, 16)
+		pkt := p5Packet(P5EchoReply, 18)
 		pkt = binary.LittleEndian.AppendUint64(pkt, t)
 		pkt = binary.LittleEndian.AppendUint64(pkt, uint64(s.now().UnixNano()))
+		if !ref.spectator {
+			if sl := &g.Slots[ref.index]; sl.Watchable {
+				// the watcher count, in case a watched was lost:
+				sl.WatchersSent = g.watchers(ref.index)
+				pkt = binary.LittleEndian.AppendUint16(pkt, sl.WatchersSent)
+			}
+		}
 		s.sendTo(from, pkt)
+	case P5SetWatching:
+		s.setWatching(g, watching, func(pkt []byte) { s.sendTo(from, pkt) }, r)
+	case P5BroadcastWatchers:
+		s.relayWatchers(g, ref.index, r.rest())
 	case P5WhoIs:
 		var indexes []uint16
 		for len(r.b) >= 2 {
@@ -373,18 +390,19 @@ func (s *p5Server) join(addr *net.UDPAddr, key ClientKey, j *P5Join) {
 			// idempotent:
 			sp := g.Spectators[key]
 			sp.JoinSeq, sp.LastSeen = j.JoinSeq, now
-			s.sendJoinAck(&sp.Addr, sp.JoinSeq, p5SpectatorIndex, P5AckSpectator|P5AckMultiSector, now)
+			s.sendJoinAck(&sp.Addr, sp.JoinSeq, p5SpectatorIndex, p5AckSpectator, now)
 			return
 		case ref.groupKey == groupKey && !ref.spectator && !spectator:
 			sl := &g.Slots[ref.index]
 			sl.LastSeen = now
 			// idempotent; update the name and info:
 			sl.JoinSeq = j.JoinSeq
+			sl.Watchable = j.Flags&P5JoinWatchable != 0
 			if sl.Name != j.Name || string(sl.Info) != string(j.Info) {
 				sl.Name, sl.Info = j.Name, j.Info
 				s.broadcastPlayerInfo(g, int(ref.index))
 			}
-			s.sendJoinAck(&sl.Addr, sl.JoinSeq, ref.index, P5AckMultiSector, now)
+			s.sendJoinAck(&sl.Addr, sl.JoinSeq, ref.index, p5AckPlayer, now)
 			return
 		default:
 			// another group, or between player and spectator:
@@ -468,11 +486,12 @@ func (s *p5Server) join(addr *net.UDPAddr, key ClientKey, j *P5Join) {
 		JoinSeq:   j.JoinSeq,
 		Name:      j.Name,
 		Info:      j.Info,
+		Watchable: j.Flags&P5JoinWatchable != 0,
 		LastSeen:  now,
 	}
 	if migrated {
-		// keep the sectors the player is in:
-		sl.Sectors = old.Sectors
+		// keep the sectors the player is in, the players it watches and what it was told:
+		sl.Sectors, sl.Watching, sl.WatchersSent = old.Sectors, old.Watching, old.WatchersSent
 	}
 	s.byAddr[key] = p5Ref{groupKey: groupKey, index: uint16(idx)}
 	if _, ok := g.Sessions[j.SessionID]; !ok {
@@ -481,7 +500,9 @@ func (s *p5Server) join(addr *net.UDPAddr, key ClientKey, j *P5Join) {
 
 	log.Printf("p5: [group %s] (%v) join index %d (migrated=%v retaken=%v)\n", groupKey, addr, idx, migrated, retaken)
 
-	s.sendJoinAck(&sl.Addr, sl.JoinSeq, uint16(idx), P5AckMultiSector, now)
+	s.sendJoinAck(&sl.Addr, sl.JoinSeq, uint16(idx), p5AckPlayer, now)
+	// a new player at an index someone watches is told:
+	s.notifyWatched(g)
 	if !migrated {
 		// tell the others about the new player:
 		s.broadcastPlayerInfo(g, idx)
@@ -612,6 +633,7 @@ func (s *p5Server) leave(key ClientKey, reason uint8) {
 	if ref.spectator {
 		log.Printf("p5: [group %s] (%v) spectator leave reason %d\n", g.Key, &g.Spectators[key].Addr, reason)
 		delete(g.Spectators, key)
+		s.notifyWatched(g)
 		return
 	}
 	sl := &g.Slots[ref.index]
@@ -625,6 +647,8 @@ func (s *p5Server) leave(key ClientKey, reason uint8) {
 	pkt = binary.LittleEndian.AppendUint16(pkt, ref.index)
 	pkt = append(pkt, reason)
 	s.broadcast(g, -1, pkt)
+	// the players it watched have one watcher less:
+	s.notifyWatched(g)
 }
 
 // expire times out silent clients, ends grace periods and removes groups with no live or reserved slots.

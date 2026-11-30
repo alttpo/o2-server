@@ -72,7 +72,7 @@ func TestP5SpectatorHidden(t *testing.T) {
 	h.clear()
 
 	h.joinSpectator(9, 1, 900, "g", nil)
-	if idx, flags := h.ack(9); idx != p5SpectatorIndex || flags != P5AckSpectator|P5AckMultiSector {
+	if idx, flags := h.ack(9); idx != p5SpectatorIndex || flags != P5AckSpectator|P5AckMultiSector|P5AckWatch {
 		t.Fatalf("spectator ack %x %x", idx, flags)
 	}
 	// it gets the roster and fact lists:
@@ -89,7 +89,7 @@ func TestP5SpectatorHidden(t *testing.T) {
 
 	// a player's ack has the multi-sector flag:
 	h.join(2, 1, 200, "g", "b")
-	if idx, flags := h.ack(2); idx != 1 || flags != P5AckMultiSector {
+	if idx, flags := h.ack(2); idx != 1 || flags != P5AckMultiSector|P5AckWatch {
 		t.Fatalf("player ack %x %x", idx, flags)
 	}
 	// the new player's roster leaves the spectator out, and the spectator is told about b:
